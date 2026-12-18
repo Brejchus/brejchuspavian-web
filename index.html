@@ -376,10 +376,17 @@
   <script>
     document.getElementById('year').textContent = new Date().getFullYear();
 
-    const AKCE_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSoaOesuYNJSFgNU2QhmsrdF1m8Uj4p3hWup7KWZjBmKtVxJOHHPB60rQWCbOwmax5hY9oDZfAdz63X/pub?output=csv";
+    const AKCE_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSoaOesuYNJSFgNU2QhmsrdF1m8Uj4p3hWup7KWZjBmKtVxJOHHPB60rQWCbOwmax5hY9oDZfAdz63X/pub?gid=0&single=true&output=csv";
     const YOUTUBE_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSoaOesuYNJSFgNU2QhmsrdF1m8Uj4p3hWup7KWZjBmKtVxJOHHPB60rQWCbOwmax5hY9oDZfAdz63X/pub?gid=1632952961&single=true&output=csv";
 
-    // Spolehlivý parser CSV (zvládne i čárky uvnitř uvozovek)
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
     function parseCSV(text) {
       const rows = [];
       let row = [], cell = '', inQuotes = false;
@@ -407,20 +414,26 @@
       return rows;
     }
 
-    // Získání YouTube ID z jakékoliv YT URL
     function extractYouTubeID(url) {
       if (!url) return null;
       const match = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
       return match ? match[1] : null;
     }
 
-    // Načtení Akcí
+    async function fetchCSV(url) {
+      const res = await fetch(url + "&_t=" + Date.now(), { cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const text = await res.text();
+      if (text.trim().startsWith("<")) {
+        throw new Error("Google vrátil HTML místo CSV");
+      }
+      return parseCSV(text);
+    }
+
     async function loadEvents() {
       const container = document.getElementById('events-container');
       try {
-        const res = await fetch(AKCE_CSV_URL);
-        const text = await res.text();
-        const rows = parseCSV(text).slice(1); // přeskočí hlavičku
+        const rows = (await fetchCSV(AKCE_CSV_URL)).slice(1);
 
         if (!rows.length) {
           container.innerHTML = '<div class="status-msg">Momentálně nejsou vypsané žádné akce.</div>';
@@ -431,47 +444,44 @@
           const [datum = '', mesto = '', klub = '', nazev = '', odkaz = ''] = r;
           const place = [mesto, klub].filter(Boolean).join(' • ');
           const linkHtml = odkaz && odkaz.startsWith('http')
-            ? `<a href="${odkaz}" target="_blank" rel="noopener" class="event-link">Lístky / Info</a>`
+            ? `<a href="${escapeHtml(odkaz)}" target="_blank" rel="noopener" class="event-link">Lístky / Info</a>`
             : '';
           return `
             <div class="event-card">
-              <div class="event-date">${datum}</div>
+              <div class="event-date">${escapeHtml(datum)}</div>
               <div>
-                <div class="event-title">${nazev}</div>
-                <div class="event-place">${place}</div>
+                <div class="event-title">${escapeHtml(nazev)}</div>
+                <div class="event-place">${escapeHtml(place)}</div>
               </div>
               ${linkHtml}
             </div>
           `;
         }).join('');
       } catch (e) {
-        container.innerHTML = '<div class="status-msg">Nepodařilo se načíst akce z tabulky.</div>';
+        container.innerHTML = '<div class="status-msg">Nepodařilo se načíst akce z tabulky (zkontroluj publikování listu Akce jako CSV).</div>';
       }
     }
 
-    // Načtení YouTube videí
     async function loadYouTube() {
       const container = document.getElementById('youtube-container');
       try {
-        const res = await fetch(YOUTUBE_CSV_URL);
-        const text = await res.text();
-        const rows = parseCSV(text).slice(1);
+        const rows = (await fetchCSV(YOUTUBE_CSV_URL)).slice(1);
 
         const validRows = rows
           .map(r => ({ title: r[0] || '', id: extractYouTubeID(r[1] || '') }))
           .filter(v => v.id);
 
         if (!validRows.length) {
-          container.innerHTML = '<div class="status-msg">Zatím tu nejsou žádná platná YouTube videa (doplň reálné odkazy v tabulce).</div>';
+          container.innerHTML = '<div class="status-msg">Zatím tu nejsou žádná platná YouTube videa.</div>';
           return;
         }
 
         container.innerHTML = validRows.map(v => `
           <div class="video-card">
             <div class="video-frame">
-              <iframe src="https://www.youtube.com/embed/${v.id}" title="${v.title}" allowfullscreen loading="lazy"></iframe>
+              <iframe src="https://www.youtube.com/embed/${v.id}" title="${escapeHtml(v.title)}" allowfullscreen loading="lazy"></iframe>
             </div>
-            <div class="video-title">${v.title}</div>
+            <div class="video-title">${escapeHtml(v.title)}</div>
           </div>
         `).join('');
       } catch (e) {
